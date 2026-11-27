@@ -87,6 +87,16 @@ security_events = Counter(
 )
 
 
+def record_conversation(outcome: str, seconds: float) -> None:
+    """Record one finished conversation.
+
+    Called by whatever drives the graph - today the CLI, in Stage 7 the web
+    handler - so this policy lives in one place instead of in six graph nodes.
+    """
+    conversations.labels(outcome=outcome or "unknown").inc()
+    conversation_duration.observe(seconds)
+
+
 def start_metrics_server(port: int = METRICS_PORT) -> None:
     """Expose /metrics over HTTP so Prometheus can scrape this process."""
     start_http_server(port)

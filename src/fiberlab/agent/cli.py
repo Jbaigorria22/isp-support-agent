@@ -8,6 +8,7 @@ Metrics are exposed on http://localhost:8000/metrics while this runs.
 
 import asyncio
 import sys
+import time
 import uuid
 
 from dotenv import load_dotenv
@@ -26,11 +27,14 @@ async def chat(offline: bool) -> None:
         graph = build_graph(brain, toolbox, build_retriever(offline))
         config = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
+        started = time.perf_counter()
         result = await graph.ainvoke({}, config)
         while "__interrupt__" in result:
             print(f"\n🤖 FiberLab: {result['__interrupt__'][0].value['say']}")
             reply = input("\n🙂 Vos: ").strip()
             result = await graph.ainvoke(Command(resume=reply), config)
+
+        metrics.record_conversation(result.get("outcome"), time.perf_counter() - started)
 
         print(f"\n🤖 FiberLab: {result['final_message']}")
         print(f"\n[outcome={result.get('outcome')} ticket={result.get('ticket_id', '-')} "

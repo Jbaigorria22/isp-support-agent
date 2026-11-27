@@ -13,7 +13,7 @@ from typing import Annotated, TypedDict
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
-
+from fiberlab import metrics
 from fiberlab.agent import rules
 from fiberlab.agent.brain import Brain
 from fiberlab.agent.retrieval import Retriever
@@ -88,6 +88,7 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
 
         result = await toolbox.call("verify_customer", customer_id=ident["customer_id"], doc_last3=ident["doc_last3"])
         if not result.get("ok"):
+            metrics.security_events.labels(event="verification_failed").inc()
             return {"verify_attempts": attempts,
                     "prompt": "No pude verificar esos datos. Revisalos y volvé a intentar, por favor."}
 
@@ -102,6 +103,7 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
 
     def classify(state: State) -> State:
         intent = brain.classify_intent(state["last_reply"])
+        metrics.intents.labels(intent=intent).inc()
         update: State = {"problem": state["last_reply"], "intent": intent}
         if intent == "out_of_scope":
             update |= {"outcome": rules.ESCALATE, "reason": "request is outside L1 technical support scope"}
@@ -204,14 +206,18 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
                              "final_message": f"¡Listo! Cambié la clave de {result['ssid']}. "
                                               f"Volvé a conectar tus dispositivos con la clave nueva."}
         if attempts >= MAX_WIFI_PASSWORD_ATTEMPTS:
+            metrics.security_events.labels(event="wifi_attempts_exhausted").inc()
             return update | {"outcome": CANCELLED,
                              "final_message": "No pude aplicar una clave válida, así que no cambié nada. "
                                               "Podés volver a intentarlo cuando quieras."}
         problem = PASSWORD_PROBLEMS.get(result.get("code"), "no cumple los requisitos")
+        metrics.security_events.labels(event="weak_wifi_password").inc()
         return update | {"prompt": f"Esa clave {problem}. Probá con otra: entre 10 y 63 caracteres, "
                                    f"con letras y números, sin espacios."}
 
     def unverified(state: State) -> State:
+        metrics.security_events.labels(event="verification_exhausted").inc()
+
         return {"outcome": "unverified",
                 "final_message": "No pude verificar tu identidad. Por seguridad, comunicate por nuestros canales oficiales."}
 
