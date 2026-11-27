@@ -1,15 +1,19 @@
 """Connects the agent to the FiberLab MCP server (MCP client side).
 
 The graph calls tools through here, over the real MCP protocol (stdio).
+Every call is measured: see metrics.py and ADR-0003.
 """
 
 import json
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
+
+from fiberlab import metrics
 
 
 def _parse(result) -> dict:
@@ -33,7 +37,17 @@ class Toolbox:
 
     async def call(self, name: str, **args) -> dict:
         self.calls.append(name)
-        return _parse(await self.tools[name].ainvoke(args))
+        start = time.perf_counter()
+        status = "error"
+        try:
+            result = _parse(await self.tools[name].ainvoke(args))
+            status = "ok"
+            return result
+        finally:
+            # finally runs even when the try block returns or raises:
+            # a measurement is never lost.
+            metrics.tool_duration.labels(tool=name).observe(time.perf_counter() - start)
+            metrics.tool_calls.labels(tool=name, status=status).inc()
 
     @classmethod
     @asynccontextmanager
