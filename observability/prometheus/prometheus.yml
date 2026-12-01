@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 15s        # how often Prometheus asks the agent for its numbers
+
+scrape_configs:
+  - job_name: fiberlab-agent
+    static_configs:
+      # The agent runs on the Windows host (python -m fiberlab.agent.cli),
+      # not inside a container, so Prometheus has to reach back out to the host.
+      - targets: ["host.docker.internal:8000"]

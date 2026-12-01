@@ -1,0 +1,40 @@
+# Local observability stack for the FiberLab agent (ADR-0003).
+#
+#   docker compose up -d      start
+#   docker compose down       stop
+#   docker compose down -v    stop and delete the stored metrics
+#
+# Prometheus scrapes the agent running on the Windows host, not in a container,
+# which is why the target is host.docker.internal.
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.1.0        # pinned: "latest" makes builds unreproducible
+    container_name: fiberlab-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:11.5.1
+    container_name: fiberlab-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin     # local lab only; never do this anywhere real
+      GF_USERS_DEFAULT_THEME: dark
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+  grafana-data:

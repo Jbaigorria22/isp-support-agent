@@ -1,0 +1,9 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: fiberlab-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090      # container-to-container: the service name is the hostname
+    isDefault: true
