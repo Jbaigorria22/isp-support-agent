@@ -56,20 +56,26 @@ class BedrockBrain:
     def __init__(self, model_id: str | None = None, region: str | None = None):
         from langchain_aws import ChatBedrockConverse
 
+        from fiberlab.agent.callbacks import MetricsCallback
+
         self.llm = ChatBedrockConverse(
             model=model_id or os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"),
             region_name=region or os.environ.get("AWS_REGION", "us-east-1"),
             max_tokens=600,
+            # One handler on the model covers every call made through it.
+            callbacks=[MetricsCallback()],
         )
 
-    def _structured(self, schema, instruction: str, text: str):
+    def _structured(self, schema, instruction: str, text: str, operation: str):
         return self.llm.with_structured_output(schema).invoke(
-            [("system", f"{SYSTEM}\n\n{instruction}"), ("human", f"<customer_message>\n{text}\n</customer_message>")]
+            [("system", f"{SYSTEM}\n\n{instruction}"), ("human", f"<customer_message>\n{text}\n</customer_message>")],
+            config={"metadata": {"operation": operation}},
         )
 
     def extract_identity(self, text: str) -> dict:
         result = self._structured(
-            Identity, "Extract the customer ID and the 3-digit document check, if present. Do not guess.", text
+            Identity, "Extract the customer ID and the 3-digit document check, if present. Do not guess.", text,
+            "extract",
         )
         return result.model_dump()
 
@@ -89,10 +95,13 @@ class BedrockBrain:
             "- out_of_scope: billing, plans, sales, moving home, cancellations, corporate "
             "accounts - anything that is not residential internet technical support.",
             text,
+            "classify",
         ).intent
 
     def is_affirmative(self, text: str) -> bool:
-        return self._structured(YesNo, "Did the customer answer yes / agree / confirm it is solved?", text).affirmative
+        return self._structured(
+            YesNo, "Did the customer answer yes / agree / confirm it is solved?", text, "affirmative"
+        ).affirmative
 
     def write_guidance(self, problem: str, guide) -> str:
         steps = "\n".join(f"- {step}" for step in guide.steps)
@@ -102,7 +111,7 @@ class BedrockBrain:
                        "Use ONLY the approved steps from the knowledge-base guide; do not invent procedures."),
             ("human", f"<customer_message>\n{problem}\n</customer_message>\n"
                       f"Guide {guide.id}: {guide.title}\nApproved steps:\n{steps}"),
-        ])
+        ], config={"metadata": {"operation": "guidance"}})
         return reply.content if isinstance(reply.content, str) else reply.text()
 
     def write_ticket_summary(self, context: dict) -> str:
@@ -111,7 +120,7 @@ class BedrockBrain:
                        "symptom, diagnostic results, steps tried, escalation reason, suggested next action. "
                        "No customer personal data beyond the customer ID."),
             ("human", str(context)),
-        ])
+        ], config={"metadata": {"operation": "ticket"}})
         return reply.content if isinstance(reply.content, str) else reply.text()
 
 

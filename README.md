@@ -8,7 +8,7 @@ with a structured ticket.
 Built with **LangGraph + MCP + Amazon Bedrock**, with a **security-first** design:
 identity and escalation rules are enforced in code, not only in the prompt.
 
-`Python 3.11+` · `LangGraph` · `MCP` · `Amazon Bedrock` · `LangSmith` · `SQLite` · `pytest`
+`Python 3.11+` · `LangGraph` · `MCP` · `Amazon Bedrock` · `Prometheus` · `Grafana` · `SQLite` · `pytest`
 
 > All data is synthetic. FiberLab, its customers and its procedures are invented.
 > No internal procedures or data from any real ISP or call center are used.
@@ -100,7 +100,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 
 python -m fiberlab.backend.seed          # creates data/fiberlab.db
-pytest                                   # 22 tests: tools, rules and full conversations
+pytest                                   # 56 tests
 
 python -m fiberlab.agent.cli --offline   # chat without AWS (rule-based brain)
 ```
@@ -163,10 +163,57 @@ Each run is saved to `evals/results/` so model and prompt changes can be compare
 over time. Five tests in `tests/test_eval_dataset.py` keep the dataset valid and
 in sync with the intents the agent actually supports.
 
+## Observability
+
+Tests say whether the code does what was written; evals say whether the agent
+*decides* well. Neither answers the question an on-call engineer asks: **how is
+the system behaving right now, in aggregate?**
+
+The agent exposes Prometheus metrics on `:8000/metrics`. A local Prometheus
+scrapes them and Grafana renders a dashboard that is provisioned from this repo,
+not clicked together in the UI. Reasoning in
+[ADR-0003](docs/adr/0003-observability.md); run instructions in
+[`observability/`](observability/README.md).
+
+| Metric | Question it answers |
+|---|---|
+| `fiberlab_conversations_total{outcome}` | How many conversations close without Level 2? |
+| `fiberlab_intents_total{intent}` | What do customers actually ask about? |
+| `fiberlab_llm_tokens_total{operation,kind}` | Which part of the agent costs money? |
+| `fiberlab_llm_duration_seconds{operation}` | Where is the latency? |
+| `fiberlab_tool_duration_seconds{tool}` | Is the slowness the model or the backend? |
+| `fiberlab_security_events_total{event}` | Is somebody probing the verification step? |
+
+```bash
+cd observability && docker compose up -d   # Prometheus :9090, Grafana :3000 (admin/admin)
+python -m fiberlab.agent.cli --offline     # metrics are served while this runs
+```
+
+Three design decisions worth naming:
+
+- **Tokens are recorded, not dollars.** Prices change; a `cost_usd` counter
+  would silently rewrite history. Grafana multiplies by the current price.
+- **LLM metrics come from a LangChain callback handler**, not from five copies
+  of the same timing code. `with_structured_output` hides the raw response, and
+  with it the token usage; the callback sees every call regardless.
+- **A failed verification is not a failed tool call.** The tool worked; the
+  answer was "no". Conflating the two would bury real errors under ordinary
+  typos, so wrong credentials increment `security_events`, not
+  `tool_calls{status="error"}`.
+
+The first instrumented run already paid for itself: input tokens outweigh output
+tokens ten to one, and **a quarter of them go to asking the model whether the
+customer said "yes"** — a question `RuleBrain` answers for free. That is not
+something a test or an eval would ever have surfaced.
+
 ## Security and credentials
 
 - `.env` and `data/` are git-ignored; only `.env.example` (placeholders) is committed.
 - Offline mode and the full test suite need **no AWS credentials**.
+- **No PII in metric labels.** Every label value comes from a small fixed set
+  defined in code (`intent`, `tool`, `outcome`, `operation`, `event`). Metrics are
+  usually the least protected surface in a system, and one unbounded label is also
+  how a Prometheus server runs out of memory.
 - For Bedrock, use short-lived credentials (`aws sso login`) and an identity
   limited to `bedrock:InvokeModel` on the configured model, plus an AWS Budgets alert.
 
@@ -179,6 +226,6 @@ in sync with the intents the agent actually supports.
 | 2 | LangGraph agent (console) | ✅ |
 | 3 | [Tree-structured knowledge base + hybrid retrieval + Line Health Score](docs/adr/0002-knowledge-base-and-line-health.md) | ✅ |
 | 4 | Intent-classification evaluation | ✅ |
-| 5 | Observability: OpenTelemetry + Prometheus + Grafana | ⏳ |
+| 5 | [Observability: Prometheus metrics + Grafana dashboard](docs/adr/0003-observability.md) | ✅ |
 | 6 | Guardrails + security tests (prompt injection, PII) | ⏳ |
 | 7 | Web UI + AWS deployment (Terraform) | ⏳ |
