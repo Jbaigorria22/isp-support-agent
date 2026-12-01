@@ -87,6 +87,13 @@ security_events = Counter(
 )
 
 
+fast_path = Counter(
+    "fiberlab_fast_path_total",
+    "Decisions answered by rules, without spending a model call.",
+    ["operation"],
+)
+
+
 def record_conversation(outcome: str, seconds: float) -> None:
     """Record one finished conversation.
 

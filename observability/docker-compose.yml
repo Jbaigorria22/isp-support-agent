@@ -28,6 +28,10 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin     # local lab only; never do this anywhere real
       GF_USERS_DEFAULT_THEME: dark
+      # Anyone who clones this repo sees the dashboard without a login.
+      # Viewer is read-only: editing still needs the admin account above.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro

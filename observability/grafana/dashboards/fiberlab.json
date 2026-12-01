@@ -7,7 +7,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "10s",
   "time": {
     "from": "now-1h",
@@ -423,8 +423,8 @@
       "type": "bargauge",
       "title": "Eventos de seguridad por tipo",
       "gridPos": {
-        "h": 7,
-        "w": 24,
+        "h": 6,
+        "w": 12,
         "x": 0,
         "y": 23
       },
@@ -472,8 +472,57 @@
           "values": false
         },
         "orientation": "horizontal",
-        "displayMode": "lcd",
+        "displayMode": "gradient",
         "showUnfilled": true
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Decisiones resueltas sin el modelo",
+      "description": "Respuestas si/no contestadas por reglas: llamadas al modelo que no se pagaron.",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fiberlab-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(fiberlab_fast_path_total) or vector(0)",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
       }
     }
   ]

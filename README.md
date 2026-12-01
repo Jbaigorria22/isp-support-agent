@@ -185,9 +185,14 @@ not clicked together in the UI. Reasoning in
 | `fiberlab_security_events_total{event}` | Is somebody probing the verification step? |
 
 ```bash
-cd observability && docker compose up -d   # Prometheus :9090, Grafana :3000 (admin/admin)
+cd observability && docker compose up -d   # Prometheus :9090, Grafana :3000
 python -m fiberlab.agent.cli --offline     # metrics are served while this runs
 ```
+
+![FiberLab dashboard](docs/dashboard.jpg)
+
+The dashboard is read-only to anonymous visitors, so a fresh clone shows this
+without a login.
 
 Three design decisions worth naming:
 
@@ -201,10 +206,18 @@ Three design decisions worth naming:
   typos, so wrong credentials increment `security_events`, not
   `tool_calls{status="error"}`.
 
-The first instrumented run already paid for itself: input tokens outweigh output
-tokens ten to one, and **a quarter of them go to asking the model whether the
-customer said "yes"** — a question `RuleBrain` answers for free. That is not
-something a test or an eval would ever have surfaced.
+The first instrumented run already paid for itself: input tokens outweighed
+output tokens ten to one, and **a quarter of them went to asking the model
+whether the customer said "yes"** — 750 input tokens for a one-word answer.
+
+So `is_affirmative` now answers the unambiguous cases with rules and calls the
+model only when the message is arguable. The match is on the whole message, not
+a prefix: `"no"` is a no, `"no sé si quedó andando"` is a question for the model,
+and `tests/test_brain_fast_path.py` pins down both. `fiberlab_fast_path_total`
+counts how often the shortcut fires, because an optimisation you cannot measure
+is a guess.
+
+Neither a test nor an eval would ever have surfaced that finding.
 
 ## Security and credentials
 
