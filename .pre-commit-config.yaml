@@ -1,0 +1,22 @@
+# Secret scanning before every commit.
+#
+# The .gitignore keeps .env out of the repo, but it is one line of text between
+# a live API key and a public repository, and deleting a secret from a later
+# commit does not remove it from git history. This is the second lock.
+#
+# After cloning:  pip install pre-commit && pre-commit install
+
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks          # ~150 rules: AWS, GitHub, Stripe, Slack, high-entropy strings
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: detect-private-key
+      - id: detect-aws-credentials
+        args: [--allow-missing-credentials]   # CI has no ~/.aws; that is not a failure
+      - id: check-added-large-files
+        args: [--maxkb=2048]                  # a stray .db or model file never lands by accident

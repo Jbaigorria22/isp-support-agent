@@ -222,6 +222,13 @@ Neither a test nor an eval would ever have surfaced that finding.
 ## Security and credentials
 
 - `.env` and `data/` are git-ignored; only `.env.example` (placeholders) is committed.
+- **A pre-commit hook scans every commit for secrets** (`.pre-commit-config.yaml`):
+  gitleaks for anything secret-shaped, plus checks for private keys, for the
+  AWS keys configured in `~/.aws`, and for large files that would mean a
+  database slipped in. `.gitignore` is one line of text between a live API key
+  and a public repository, and removing a secret in a later commit does not
+  remove it from history; this is the second lock. Run `pre-commit install`
+  once after cloning.
 - Offline mode and the full test suite need **no AWS credentials**.
 - **No PII in metric labels.** Every label value comes from a small fixed set
   defined in code (`intent`, `tool`, `outcome`, `operation`, `event`). Metrics are
