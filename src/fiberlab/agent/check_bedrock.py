@@ -23,13 +23,17 @@ CANDIDATES = [
     "anthropic.claude-haiku-4-5-20251001-v1:0",
     "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
     # Amazon Ergo (GA Dec 2026): open-weight reasoning model, another family.
+    # Routing prefixes differ per model; the console shows In-Region / Geo / Global
+    # for this one, so try the base ID and all three shapes.
+    "amazon.ergo-1.0",
     "global.amazon.ergo-1.0",
+    "geo-us.amazon.ergo-1.0",
     "us.amazon.ergo-1.0",
 ]
 
 
 def scan(region: str) -> None:
-    """One tiny call (max 5 output tokens) per candidate. Costs fractions of a cent."""
+    """One short call per candidate. Costs fractions of a cent."""
     import boto3
 
     client = boto3.client("bedrock-runtime", region_name=region)
@@ -39,13 +43,20 @@ def scan(region: str) -> None:
             client.converse(
                 modelId=model_id,
                 messages=[{"role": "user", "content": [{"text": "Reply with OK"}]}],
-                inferenceConfig={"maxTokens": 5},
+                # 512, not 5: a reasoning model bills its thinking as output and
+                # can refuse a budget too small to think in.
+                inferenceConfig={"maxTokens": 512},
             )
             print(f"  OK      {model_id}")
             working.append(model_id)
         except Exception as exc:
-            code = getattr(exc, "response", {}).get("Error", {}).get("Code", type(exc).__name__)
+            error = getattr(exc, "response", {}).get("Error", {})
+            code = error.get("Code", type(exc).__name__)
+            # The message is where the actual reason lives: a code alone cannot
+            # tell "no access" from "this model rejects these parameters".
+            message = error.get("Message", str(exc))[:160]
             print(f"  FAIL    {model_id}  ({code})")
+            print(f"            {message}")
 
     if working:
         print(f"\nUse this in your .env:\n  BEDROCK_MODEL_ID={working[0]}")
