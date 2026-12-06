@@ -1,7 +1,7 @@
 """Confirm Bedrock credentials, model access and the right model ID.
 
 Run:  python -m fiberlab.agent.check_bedrock          (tests BEDROCK_MODEL_ID through the agent)
-      python -m fiberlab.agent.check_bedrock --scan   (finds which Claude models this account can call)
+      python -m fiberlab.agent.check_bedrock --scan   (finds which models this account can call)
 """
 
 import os
@@ -9,7 +9,11 @@ import sys
 
 from dotenv import load_dotenv
 
-# Candidates from cheapest to most capable. "us."/"global." IDs are inference profiles.
+# Candidates, cheapest first. "us."/"global." IDs are inference profiles, not base
+# model IDs. The agent model should stay at the top of this list: scan() suggests
+# CANDIDATES[0] that works, and the agent wants the cheap fast one.
+# The non-Anthropic entries at the bottom are judge candidates (evals/judge.py):
+# judging a model with itself is biased, so the judge wants a DIFFERENT family.
 CANDIDATES = [
     "anthropic.claude-haiku-5-5",
     "us.anthropic.claude-haiku-5-5",
@@ -18,6 +22,9 @@ CANDIDATES = [
     "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "anthropic.claude-haiku-4-5-20251001-v1:0",
     "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    # Amazon Ergo (GA Dec 2026): open-weight reasoning model, another family.
+    "global.amazon.ergo-1.0",
+    "us.amazon.ergo-1.0",
 ]
 
 
@@ -42,6 +49,9 @@ def scan(region: str) -> None:
 
     if working:
         print(f"\nUse this in your .env:\n  BEDROCK_MODEL_ID={working[0]}")
+        judges = [m for m in working if "anthropic" not in m]
+        if judges:
+            print(f"  JUDGE_MODEL_ID={judges[0]}      # different family: unbiased judge")
     else:
         print("\nNo model worked. In the AWS console: Bedrock > Model catalog > pick an Anthropic model\n"
               "and complete the 'use case details' form if it asks for it. Then run --scan again.")
@@ -63,7 +73,7 @@ def main() -> None:
     load_dotenv()
     region = os.environ.get("AWS_REGION", "us-east-1")
     if "--scan" in sys.argv:
-        print(f"Scanning Claude models in {region} ...")
+        print(f"Scanning Bedrock models in {region} ...")
         scan(region)
     else:
         check(os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0"))
