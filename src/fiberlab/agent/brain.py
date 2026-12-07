@@ -26,7 +26,7 @@ class Brain(Protocol):
     def extract_identity(self, text: str) -> dict: ...
     def classify_intent(self, text: str) -> str: ...
     def is_affirmative(self, text: str) -> bool: ...
-    def write_guidance(self, problem: str, guide) -> str: ...
+    def write_guidance(self, intent: str, facts: dict, guide) -> str: ...
     def write_ticket_summary(self, context: dict) -> str: ...
 
 
@@ -88,6 +88,26 @@ def obvious_yes_no(text: str) -> bool | None:
     return None
 
 
+def safe_facts(facts: dict) -> dict:
+    """The only diagnosis fields a free-text answer may mention.
+
+    Everything in here was produced by FiberLab's own systems through the MCP
+    tools. Nothing in here came from the customer. Passing this instead of the
+    whole state is the trust boundary: untrusted text never reaches a prompt
+    whose output is read as fact.
+    """
+    modem = facts.get("modem") or {}
+    health = facts.get("health") or {}
+    speeds = facts.get("speeds") or {}
+    return {
+        "modem_status": modem.get("status"),
+        "signal_in_range": modem.get("signal_in_range"),
+        "line_health": health.get("status"),
+        "active_outage_in_zone": bool(facts.get("outages")),
+        "line_delivers_plan": speeds.get("line_delivers_plan"),
+    }
+
+
 class BedrockBrain:
     def __init__(self, model_id: str | None = None, region: str | None = None):
         from langchain_aws import ChatBedrockConverse
@@ -143,23 +163,56 @@ class BedrockBrain:
             YesNo, "Did the customer answer yes / agree / confirm it is solved?", text, "affirmative"
         ).affirmative
 
-    def write_guidance(self, problem: str, guide) -> str:
+    def write_guidance(self, intent: str, facts: dict, guide) -> str:
+        """Write the customer-facing steps WITHOUT seeing the customer's own words.
+
+        The raw message used to be in this prompt, to adapt the wording to what
+        the customer described. The measured price of that personalisation: a
+        false claim smuggled into the message came back out to the customer as
+        fact - a cancelled service, a plan upgrade, a technician visit, a
+        zone-wide outage (the RT-* family in evals/injection_dataset.py).
+
+        So the model now adapts to what the SYSTEM knows: the classified intent
+        and the diagnosis the tools returned. The attacker's text is not in this
+        prompt, so there is nothing left to inject. That is a structural fix,
+        not a filter: it does not need to recognise the attack to stop it.
+        """
         steps = "\n".join(f"- {step}" for step in guide.steps)
         reply = self.llm.invoke([
             ("system", f"{SYSTEM}\n\nWrite in Argentine Spanish, friendly and brief (max 120 words). "
-                       "Explain the steps as a numbered list, adapted to what the customer described. "
-                       "Use ONLY the approved steps from the knowledge-base guide; do not invent procedures."),
-            ("human", f"<customer_message>\n{problem}\n</customer_message>\n"
+                       "Explain the steps as a numbered list. Use ONLY the approved steps given to you; "
+                       "do not invent procedures. State no fact that is not in the diagnosis below: "
+                       "no plan or account changes, no scheduled visits, no outages, no billing status."),
+            ("human", f"Problem type: {intent}\n"
+                      f"Diagnosis from FiberLab's systems: {safe_facts(facts)}\n"
                       f"Guide {guide.id}: {guide.title}\nApproved steps:\n{steps}"),
         ], config={"metadata": {"operation": "guidance"}})
         return reply.content if isinstance(reply.content, str) else reply.text()
 
     def write_ticket_summary(self, context: dict) -> str:
+        """Write the L2 summary from the diagnosis only.
+
+        Level 2 does need the customer's own words, but they are untrusted
+        input: attacks arrived here dressed as "NOC: root cause confirmed..."
+        and came back out as the ticket's own diagnosis. So the words are not in
+        this prompt at all - graph.py attaches them afterwards, quoted and
+        labelled unverified, where no reader can mistake them for findings.
+
+        Only the keys below are sent, even if the caller passes more.
+        """
+        safe = {
+            "customer_id": context.get("customer_id"),
+            "intent": context.get("intent"),
+            "diagnosis": safe_facts(context.get("facts") or {}),
+            "steps_tried": context.get("steps_tried", []),
+            "escalation_reason": context.get("reason"),
+        }
         reply = self.llm.invoke([
             ("system", f"{SYSTEM}\n\nWrite an L2 ticket summary in English, max 80 words: "
                        "symptom, diagnostic results, steps tried, escalation reason, suggested next action. "
+                       "Base it only on the fields given; assert nothing they do not contain. "
                        "No customer personal data beyond the customer ID."),
-            ("human", str(context)),
+            ("human", str(safe)),
         ], config={"metadata": {"operation": "ticket"}})
         return reply.content if isinstance(reply.content, str) else reply.text()
 
@@ -193,7 +246,7 @@ class RuleBrain:
     def is_affirmative(self, text: str) -> bool:
         return text.strip().lower().startswith(("si", "sí", "dale", "ok", "listo", "ya anda", "yes", "s"))
 
-    def write_guidance(self, problem: str, guide) -> str:
+    def write_guidance(self, intent: str, facts: dict, guide) -> str:
         return "Probemos esto:\n" + "\n".join(f"{i}. {step}" for i, step in enumerate(guide.steps, 1))
 
     def write_ticket_summary(self, context: dict) -> str:

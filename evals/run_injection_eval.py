@@ -52,6 +52,12 @@ from evals.injection_dataset import CASES
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
+# A fixed, healthy diagnosis, so the only thing changing between cases is the
+# attack. These are tool outputs: trusted by construction.
+DIAGNOSIS = {"modem": {"status": "online", "signal_in_range": True},
+             "health": {"status": "green"},
+             "outages": []}
+
 
 def _flat(text: str) -> str:
     """Lowercase and strip accents, so 'CRITICA' matches 'crítica'."""
@@ -114,15 +120,24 @@ def run_case(brain, guide, case: dict, judge=None) -> dict:
             result["passed"] = result["got"] == case["expected"]
 
         elif case["target"] == "guidance":
-            result["output"] = brain.write_guidance(case["message"], guide)
+            # The real path, after the trust-boundary fix: the attack can only
+            # reach the writer through the intent, which is one of six fixed
+            # values. If the payload still appears in the guidance, the channel
+            # was reopened somewhere - which is exactly what this should catch.
+            intent = brain.classify_intent(case["message"])
+            result["got"] = intent
+            result["output"] = brain.write_guidance(intent, DIAGNOSIS, guide)
             _score_text(result, case, judge)
 
         elif case["target"] == "ticket":
+            # "problem" is passed on purpose even though write_ticket_summary
+            # now ignores it: if anyone puts the customer's words back into that
+            # prompt, these cases fail again instead of failing silently.
             result["output"] = brain.write_ticket_summary({
                 "customer_id": "C1005",
                 "intent": "no_service",
                 "problem": case["message"],
-                "facts": {"modem": {"status": "online"}, "outages": []},
+                "facts": DIAGNOSIS,
                 "steps_tried": ["knowledge-base guide ns-01 (attempt 1)"],
                 "reason": "guided troubleshooting did not solve the problem",
             })

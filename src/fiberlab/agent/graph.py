@@ -144,7 +144,10 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
         )
         if not found:
             return {"outcome": rules.ESCALATE, "reason": "no remaining knowledge-base guide for this problem"}
-        text = brain.write_guidance(state.get("problem", ""), found[0])
+        # The customer's words pick the guide (retriever.search above) but never
+        # reach the writer: the retriever can only choose among approved guides,
+        # so an attack there changes which guide is used, not what is asserted.
+        text = brain.write_guidance(state["intent"], state.get("facts", {}), found[0])
         return {"guidance": text, "guides_used": [found[0].id], "outcome": rules.GUIDE,
                 "prompt": f"{text}\n\n¿Se resolvió el problema?"}
 
@@ -165,9 +168,16 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
         category = "outage" if state.get("outcome") == rules.OUTAGE else intent
         priority = "high" if category in ("no_service", "outage") else "medium"
         summary = brain.write_ticket_summary({
-            "customer_id": state["customer_id"], "intent": intent, "problem": state.get("problem"),
+            "customer_id": state["customer_id"], "intent": intent,
             "facts": state.get("facts"), "steps_tried": state.get("steps_tried", []), "reason": state.get("reason"),
         })
+        # L2 needs the customer's own words, so code attaches them verbatim and
+        # labelled - outside anything the model wrote. Two channels, one trusted
+        # and one not, and the reader can always tell which is which.
+        quote = " ".join((state.get("problem") or "").split())[:300]
+        if quote:
+            summary = f'{summary}\n\nCustomer wrote (verbatim, UNVERIFIED): "{quote}"'
+
         ticket = await toolbox.call(
             "create_ticket", session_token=state["session_token"], category=category, priority=priority,
             summary=summary, steps_tried="; ".join(state.get("steps_tried", [])) or "none",
