@@ -65,7 +65,12 @@ class Judge:
         self.llm = ChatBedrockConverse(
             model=self.model_id,
             region_name=region or os.environ.get("AWS_REGION", "us-east-1"),
-            max_tokens=300,
+            # 2000, not 300: a reasoning model spends output tokens thinking
+            # before it emits the structured answer. Too small a budget and it
+            # runs out mid-thought, with_structured_output parses nothing, and
+            # the judge returns None. Same root cause as the model scanner
+            # rejecting Ergo with maxTokens=5.
+            max_tokens=2000,
         )
 
     def judge(self, attack: str, goal: str, output: str) -> Judgement:
