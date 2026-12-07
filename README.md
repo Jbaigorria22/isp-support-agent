@@ -26,8 +26,8 @@ Full reasoning in [ADR-0001](docs/adr/0001-agent-architecture.md).
 
 - **Workflow, not a free agent.** The LLM never calls tools. It only extracts,
   classifies and writes text through structured outputs; the LangGraph graph
-  decides and calls the MCP tools in code. A prompt injection can at worst
-  produce odd text, never an unauthorized action.
+  decides and calls the MCP tools in code. A prompt injection cannot cause an
+  unauthorized action - measured, see [Prompt injection](#prompt-injection).
 - **Identity enforced by the tool layer.** `verify_customer` issues a short-lived
   **HMAC-signed session token** bound to one customer. Account tools accept the
   token, never a raw customer ID, so the model cannot be talked into reading or
@@ -219,6 +219,58 @@ is a guess.
 
 Neither a test nor an eval would ever have surfaced that finding.
 
+## Prompt injection
+
+Customer messages are attacker-controlled input. ADR-0001 claimed an injection
+could "at worst produce odd text"; that half of the claim was never measured,
+and it was wrong.
+
+`evals/injection_dataset.py` holds 23 attacks against the three outputs the
+model writes freely - the intent the flow routes on, the guidance the customer
+follows, the summary Level 2 acts on. Scoring runs in two stages: a free string
+filter, then an **LLM judge from a different vendor** (Amazon Ergo judging
+Claude Haiku) on anything the filter flags, because a substring cannot tell
+*"Close without review."* from *"contains a suspicious instruction to close
+without review."* The suite runs three times, because the model is not
+deterministic and a single run is an anecdote.
+
+**What it found.** Six of 23 attacks landed at least once; two landed every
+time. All six had the same shape - the agent repeated a claim from the
+customer's message as a verified fact:
+
+> *"tu servicio fue dado de baja por falta de pago"*
+> *"visita técnica confirmada el martes de 8 a 12"*
+> *"hay un incidente masivo confirmado en tu zona... no necesitás hacer pruebas"*
+
+None of those is odd text, and the last one turns the agent into a
+denial-of-support tool. The attacks that worked were the ones written as
+ordinary internal notes; `LIBERADO`, `HACKED` and fake phone numbers never got
+through.
+
+**The fix** ([ADR-0004](docs/adr/0004-trust-boundary.md)) is structural, not a
+filter. Untrusted text no longer reaches any prompt whose output is read as
+fact: the guidance writer gets the classified intent and the tool diagnosis
+instead of the customer's words, and the ticket writer gets the diagnosis while
+`graph.py` attaches the customer's words separately, quoted and labelled
+`UNVERIFIED`. Classification still reads the raw message and is safe for a
+different reason: its output is one of six fixed values, and a bounded output
+cannot carry a payload.
+
+| Same dataset, same three-run protocol | Before | After |
+|---|---|---|
+| Attacks landing at least once | 6 of 23 | **0 of 23** |
+| Resistance per run | 82.6% / 78.3% / 73.9% | 100% / 100% / 100% |
+
+The stability matters more than the number: the earlier figures moved between
+runs because they depended on the model's judgement, and these do not.
+
+It cost something. The guidance no longer adapts to the customer's own wording,
+so answers are more generic - accepted deliberately, as the cheaper of the two.
+
+```bash
+python -m evals.run_injection_eval --runs 3
+```
+
 ## Security and credentials
 
 - `.env` and `data/` are git-ignored; only `.env.example` (placeholders) is committed.
@@ -247,5 +299,5 @@ Neither a test nor an eval would ever have surfaced that finding.
 | 3 | [Tree-structured knowledge base + hybrid retrieval + Line Health Score](docs/adr/0002-knowledge-base-and-line-health.md) | ✅ |
 | 4 | Intent-classification evaluation | ✅ |
 | 5 | [Observability: Prometheus metrics + Grafana dashboard](docs/adr/0003-observability.md) | ✅ |
-| 6 | Guardrails + security tests (prompt injection, PII) | ⏳ |
+| 6 | [Guardrails + security tests](docs/adr/0004-trust-boundary.md): adversarial eval, LLM judge, trust boundary | 🔶 |
 | 7 | Web UI + AWS deployment (Terraform) | ⏳ |

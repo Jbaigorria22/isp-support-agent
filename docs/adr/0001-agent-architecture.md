@@ -107,7 +107,15 @@ commit messages in **English**.
 - **Workflow, not a free agent.** The LLM never calls tools. It only understands
   text (extract identity, classify intent, yes/no) and writes text (guidance, ticket
   summary), always through structured outputs. The graph calls the MCP tools in code.
-  A prompt injection can at worst produce odd text, never an unauthorized action.
+  A prompt injection cannot cause an unauthorized action.
+
+  > **Amended by [ADR-0004](0004-trust-boundary.md) (Dec 2026).** This line
+  > originally read "can at worst produce odd text, never an unauthorized
+  > action". The second half held under test: 69 attacks, no tool call, no
+  > cross-customer read. The first half was wrong, and was never measured when
+  > it was written. Six of 23 attacks got the agent to state something false and
+  > plausible to a customer or to Level 2 - a cancelled service, a plan upgrade,
+  > a technician visit. ADR-0004 removed the channel they travelled on.
   Tested: a verified customer asking to restart another customer's ONT changes nothing.
 - **Interrupt-only waiting nodes.** LangGraph re-runs a node from the top when it
   resumes, so nodes that wait for the customer contain no side effects.
