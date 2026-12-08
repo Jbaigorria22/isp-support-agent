@@ -17,7 +17,14 @@ from fiberlab import metrics
 
 
 def _parse(result) -> dict:
-    """MCP tool results arrive as text or content blocks; normalize to a dict."""
+    """Normalize a tool result to a dict, whichever path produced it.
+
+    Two shapes reach here. The LangChain wrapper yields text, a list of content
+    blocks, or a (content, artifact) tuple. The raw MCP session (call_untraced)
+    yields a CallToolResult object whose blocks live in .content.
+    """
+    if hasattr(result, "content"):  # CallToolResult, straight from the session
+        result = result.content
     if isinstance(result, tuple):  # (content, artifact)
         result = result[0]
     if isinstance(result, list):
@@ -31,8 +38,9 @@ def _parse(result) -> dict:
 
 
 class Toolbox:
-    def __init__(self, tools):
+    def __init__(self, tools, session=None):
         self.tools = {t.name: t for t in tools}
+        self.session = session      # raw MCP session, for calls that must not be traced
         self.calls: list[str] = []  # audit trail of tool names, in order
 
     async def call(self, name: str, **args) -> dict:
@@ -49,6 +57,33 @@ class Toolbox:
             metrics.tool_duration.labels(tool=name).observe(time.perf_counter() - start)
             metrics.tool_calls.labels(tool=name, status=status).inc()
 
+    async def call_untraced(self, name: str, **args) -> dict:
+        """Call a tool whose ARGUMENTS are secret, bypassing the LangChain wrapper.
+
+        The normal path goes through a LangChain tool, and LangChain reports its
+        inputs to LangSmith - so a new WiFi password would be stored in plain
+        text on someone else's servers. Masking it there means trusting a
+        tracing config to hold; going around the wrapper means there is nothing
+        to mask, because LangChain never sees the call.
+
+        The cost is deliberate: this call does not appear in the LangSmith
+        trace. The metrics below still record that it happened and how long it
+        took, so the operation stays observable - only its arguments are gone.
+        """
+        if self.session is None:                      # tests may build a Toolbox without a session
+            return await self.call(name, **args)
+
+        self.calls.append(name)
+        start = time.perf_counter()
+        status = "error"
+        try:
+            result = _parse(await self.session.call_tool(name, args))
+            status = "ok"
+            return result
+        finally:
+            metrics.tool_duration.labels(tool=name).observe(time.perf_counter() - start)
+            metrics.tool_calls.labels(tool=name, status=status).inc()
+
     @classmethod
     @asynccontextmanager
     async def open(cls):
@@ -62,4 +97,4 @@ class Toolbox:
             }
         })
         async with client.session("fiberlab") as session:
-            yield cls(await load_mcp_tools(session))
+            yield cls(await load_mcp_tools(session), session=session)

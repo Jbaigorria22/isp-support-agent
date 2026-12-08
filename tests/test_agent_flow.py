@@ -139,3 +139,66 @@ def test_weak_wifi_password_is_rejected_then_a_good_one_works():
     state, prompts, calls = converse(["C1005 551", "cambiar clave wifi", "si", "corta1", "OtraClave2026"])
     assert "menos de 10" in prompts[-1]
     assert state["outcome"] == "solved" and calls.count("change_wifi_password") == 2
+
+
+def converse_with_history(replies: list[str]) -> tuple[dict, list[dict]]:
+    """Run a conversation; return (final state, every checkpointed state).
+
+    The checkpoint history is what a tracing backend sees: LangSmith records the
+    input and output of every node, not just the end of the conversation.
+    """
+
+    async def run():
+        async with Toolbox.open() as toolbox:
+            graph = build_graph(RuleBrain(), toolbox)
+            config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+            result = await graph.ainvoke({}, config)
+            queue = list(replies)
+            while "__interrupt__" in result:
+                assert queue, "agent asked more than expected"
+                result = await graph.ainvoke(Command(resume=queue.pop(0)), config)
+            history = [snapshot.values async for snapshot in graph.aget_state_history(config)]
+            return result, history
+
+    return asyncio.run(run())
+
+
+def test_the_wifi_password_never_reaches_any_checkpoint():
+    """ADR-0002 left this open and ADR-0005 closes it.
+
+    Checking the final state is not enough: the password used to live in
+    last_reply between ask and wifi_apply, so it was gone by the end but present
+    in the middle - and the middle is exactly what a trace records. It now goes
+    to secret_reply, which is cleared the moment the tool call returns.
+    """
+    # gitleaks:allow - a fixture, not a credential. It has to look like a real
+    # password because change_wifi_password validates length, letters and digits.
+    password = "ClaveSuperSecreta2026"
+    state, history = converse_with_history(
+        ["C1005 551", "quiero cambiar la clave del wifi", "si", password]
+    )
+
+    assert state["outcome"] == "solved"
+    assert history, "no checkpoints captured - the test would pass vacuously"
+
+    leaked = {
+        i: [key for key, value in values.items() if password in str(value)]
+        for i, values in enumerate(history)
+        if password in str(values)
+    }
+    assert not leaked, (
+        f"password found in {len(leaked)} of {len(history)} checkpoints, "
+        f"under these keys: {leaked}"
+    )
+
+
+def test_the_vault_is_empty_once_the_password_has_been_used():
+    """pop() reads and forgets. If a secret survived the conversation it would
+    sit in process memory until the TTL swept it, which is not good enough."""
+    from fiberlab.agent import secrets
+
+    password = "OtraClaveValida2026"  # gitleaks:allow - test fixture, see above
+    state, _ = converse_with_history(["C1005 551", "cambiar clave wifi", "si", password])
+
+    assert state["outcome"] == "solved"
+    assert password not in str(secrets._VAULT)

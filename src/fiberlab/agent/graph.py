@@ -14,7 +14,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from fiberlab import metrics
-from fiberlab.agent import rules
+from fiberlab.agent import rules, secrets
 from fiberlab.agent.brain import Brain
 from fiberlab.agent.retrieval import Retriever
 from fiberlab.agent.toolbox import Toolbox
@@ -25,6 +25,7 @@ MAX_WIFI_PASSWORD_ATTEMPTS = 3
 OFFER_WIFI_CHANGE = "offer_wifi_change"
 AWAIT_WIFI_PASSWORD = "await_wifi_password"
 CANCELLED = "cancelled"
+REDACTED = "[redacted]"
 
 PASSWORD_PROBLEMS = {
     "too_short": "tiene menos de 10 caracteres",
@@ -43,7 +44,7 @@ GREETING = (
 class State(TypedDict, total=False):
     transcript: Annotated[list[str], operator.add]  # "agent: ..." / "customer: ..."
     prompt: str                 # what the agent says at the next interrupt
-    last_reply: str             # customer's last message
+    last_reply: str             # customer's last message, never a secret
     verify_attempts: int
     session_token: str
     customer_id: str
@@ -68,11 +69,17 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
     retriever = retriever or Retriever()
     # ----- waiting nodes (interrupt only) ---------------------------------- #
 
-    def ask(state: State) -> State:
+    def ask(state: State, config) -> State:
         reply = interrupt({"say": state["prompt"]})
-        # A new WiFi password is a secret: it never enters the transcript.
-        shown = "[redacted]" if state.get("outcome") == AWAIT_WIFI_PASSWORD else reply
-        return {"last_reply": reply, "transcript": [f"agent: {state['prompt']}", f"customer: {shown}"]}
+        # A reply that IS a secret never becomes state, because LangGraph
+        # checkpoints state and Stage 7 makes checkpoints durable. It goes to
+        # the in-memory vault instead; wifi_apply reads it once from there.
+        if state.get("outcome") == AWAIT_WIFI_PASSWORD:
+            secrets.put(config["configurable"]["thread_id"], reply)
+            return {"last_reply": REDACTED,
+                    "transcript": [f"agent: {state['prompt']}", f"customer: {REDACTED}"]}
+        return {"last_reply": reply,
+                "transcript": [f"agent: {state['prompt']}", f"customer: {reply}"]}
 
     # ----- working nodes --------------------------------------------------- #
 
@@ -205,12 +212,17 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
         return {"outcome": AWAIT_WIFI_PASSWORD, "wifi_attempts": 0,
                 "prompt": "Escribí la nueva clave: entre 10 y 63 caracteres, con letras y números, sin espacios."}
 
-    async def wifi_apply(state: State) -> State:
-        # The password goes straight from the customer to the tool: the LLM never sees it.
+    async def wifi_apply(state: State, config) -> State:
+        # The password goes straight from the customer to the tool: the LLM never
+        # sees it, and neither does the state. pop() reads it and forgets it.
         attempts = state.get("wifi_attempts", 0) + 1
-        result = await toolbox.call("change_wifi_password", session_token=state["session_token"],
-                                    new_password=state["last_reply"])
-        update: State = {"last_reply": "[redacted]", "wifi_attempts": attempts}
+        password = secrets.pop(config["configurable"]["thread_id"])
+        # call_untraced, not call: the password is an argument here, and the
+        # normal path would hand it to LangChain and from there to LangSmith.
+        result = await toolbox.call_untraced("change_wifi_password",
+                                             session_token=state["session_token"],
+                                             new_password=password)
+        update: State = {"wifi_attempts": attempts}
         if result.get("ok"):
             return update | {"outcome": "solved", "steps_tried": ["WiFi password changed"],
                              "final_message": f"¡Listo! Cambié la clave de {result['ssid']}. "

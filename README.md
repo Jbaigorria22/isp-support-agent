@@ -286,6 +286,15 @@ python -m evals.run_injection_eval --runs 3
   defined in code (`intent`, `tool`, `outcome`, `operation`, `event`). Metrics are
   usually the least protected surface in a system, and one unbounded label is also
   how a Prometheus server runs out of memory.
+- **A new WiFi password never leaves the process**
+  ([ADR-0005](docs/adr/0005-secrets-never-leave-the-process.md)). It is not put in
+  the graph state, because LangGraph checkpoints state and Stage 7 makes
+  checkpoints durable; it crosses one hop through an in-memory vault that reads
+  and deletes in one step. The tool call that applies it bypasses the LangChain
+  wrapper, so it is never reported to LangSmith - the session token included.
+  `test_the_wifi_password_never_reaches_any_checkpoint` walks the whole state
+  history, not just the final state: the first attempt at this fix passed a
+  final-state check and still leaked in checkpoint 1 of 12.
 - For Bedrock, use short-lived credentials (`aws sso login`) and an identity
   limited to `bedrock:InvokeModel` on the configured model, plus an AWS Budgets alert.
 

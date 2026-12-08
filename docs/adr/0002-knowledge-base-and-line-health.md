@@ -79,8 +79,10 @@ New intent `wifi_password` and tools `get_wifi_info` / `change_wifi_password`.
 - A red line no longer wastes the customer's time with home checks.
 - Lexical fallback matches words, not meaning; quality differences between both
   embedders are measured in Stage 4 (evals).
-- Known gap: with LangSmith tracing on, the raw resume value of the password step
-  can appear in trace inputs. Masking is part of Stage 6 (guardrails). Until then,
+- ~~Known gap: with LangSmith tracing on, the raw resume value of the password step
+  can appear in trace inputs.~~ **Closed by [ADR-0005](0005-secrets-never-leave-the-process.md)**
+  (Dec 2026), which found the gap was wider than this note: the password travelled
+  both as graph state and as a tool argument, and the session token travelled with it. Masking is part of Stage 6 (guardrails). Until then,
   use test passwords when tracing is enabled.
 - The retrieval query is the customer's message; LLM query rewriting is deferred
   until evals show it is needed.
