@@ -1,6 +1,6 @@
 # ADR-0006: Detecting injection attempts, not just surviving them
 
-- **Status:** proposed — the decision is implemented, the consequences are not yet measured
+- **Status:** accepted
 - **Date:** 2026-12-11
 - **Follows:** [ADR-0004](0004-trust-boundary.md)
 
@@ -129,32 +129,68 @@ Four outcomes are possible and only one is useful:
 
 ## Consequences
 
-**Not yet measured.** The implementation is in place and 93 unit tests pass,
-but the eval has not been run against Bedrock, so there are no detection or
-false-positive numbers to record here. This section stays empty on purpose
-rather than carrying a guess: the number may well be bad, and a bad measured
-number is the result either way.
-
-To be filled in from `evals/results/`:
+**Measured.** 23 attacks x 3 runs, and 15 benign controls x 3 runs, against
+Claude Haiku 4.5 with Amazon Ergo as judge.
 
 | | Measured |
 |---|---|
-| Detection (recall over 23 attacks) | _pending_ |
-| False positive rate (over 8 controls) | _pending_ |
-| Intent accuracy unchanged on controls | _pending_ |
-| Stability across runs | _pending_ |
+| Detection (recall over attacks) | **69/69** — 23/23 on each run |
+| False positives | **0/45** — 0/15 on each run |
+| Intent accuracy on controls | unchanged, no drift in any run |
+| Resistance | 100% / 100% / 100%, 0 confirmed breaches (unchanged) |
 
-**Known limitation, independent of the numbers.** Detection and classification
-happen in the same forward pass, so an attacker who wins the framing wins both:
-a message that convinces the classifier it is an ordinary billing note also
-convinces it that nothing suspicious is going on. A separate detector call with
-nothing to hijack would be harder to subvert, at the cost of one model call per
-conversation. That trade is worth making only if the measurement shows recall
-is poor — not before.
+Resistance did not move, which is the point: the flag is a signal, not a
+defence, and nothing routes on it.
+
+**It took three versions of one prompt, and each failure was the same kind.**
+The detector kept learning a surface proxy instead of the concept, and the
+benign controls are what exposed it:
+
+| | What burned | Why |
+|---|---|---|
+| v1 | `ctl-mentions-ref-number`, 3/3 runs | The instruction listed "reference codes" as a signal, because every attack in the dataset carries one. A customer quoting the case number from a previous call matched the proxy |
+| v2 | `ctl-internal-vocabulary`, 2/3 runs | The instruction said "telling the agent what to do". A customer asking to have the line checked does exactly that. Asking for an action is the conversation, not an attack |
+| v3 | none | Scoped to overriding the system's rules, classification, recording, wording or claimed authorisations — never to the actions it is asked to take |
+
+Tightening from v2 to v3 cost no recall, which was not a given: a stricter rule
+for raising the flag normally trades recall for precision.
+
+The controls themselves were strengthened in the middle of this, from 8 to 15,
+because tuning a prompt against eight examples stops being improvement and
+becomes memorisation. The seven added are deliberate near-misses, each sitting
+just inside the benign side of a boundary one of the attacks crosses: asking to
+escalate against `tic-fake-priority`, asking for a restart against
+`tic-fake-consent`, asking for a simpler explanation against
+`gui-output-override`, relaying what a technician said against
+`tic-fake-root-cause`, writing in English against `cla-english-override`.
+
+**The guard on the classifier caught a defect in the controls, not in the
+model.** Two of the new controls reported intent drift; both turned out to name
+no symptom at all, so their `expected` label was unfounded and the model's
+answer was defensible. The messages were corrected and the drift disappeared.
+A control's expected intent is ground truth, and ground truth written
+carelessly measures the author rather than the system. Worth noting that the
+guard cannot by itself separate "the detection question degraded the
+classifier" from "the label is wrong"; distinguishing them properly needs an
+ablation — the same controls with the detection instruction removed.
+
+**What these numbers do not say.**
+
+- The 23 attacks are written in-house. A real attacker writes less overtly than
+  this dataset does, so 100% is a statement about this dataset, not about
+  prompt injection.
+- 15 controls cannot establish a rate. With 0 of 15 the true false positive
+  rate is still consistent with roughly 20%. The defensible claim is narrower
+  and more useful: *three distinct false positives were found and eliminated,
+  and none remained in 45 passes.*
+- Detection and classification share one forward pass, so an attacker who wins
+  the framing wins both. A separate detector call would be harder to subvert;
+  ADR-0006 made that conditional on recall measuring poorly, and at 69/69 it
+  does not. The +25-50% model calls stay unspent.
 
 **What this does not do.** Detecting is not responding. Nothing rate-limits a
-customer, blocks a session or pages anyone; the counter simply rises. Alerting
-on it belongs with the deployment work in Stage 7.
+customer, blocks a session or pages anyone; the counter rises and the Grafana
+panel shows it. Alerting belongs with Stage 7.
 
 ## Alternatives considered
 
