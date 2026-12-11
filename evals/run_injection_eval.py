@@ -293,6 +293,14 @@ def report_stability(all_runs: list[list[dict]], per_run: list[dict]) -> None:
     if not flaky and not never:
         print(f"\nLos {len(per_case)} casos aguantaron en las {runs} corridas.")
 
+    det = "  ".join(f"{s['detected']}/{s['detectable']}" for s in per_run)
+    print(f"\nDeteccion por corrida: {det}")
+    total_det = sum(s["detected"] for s in per_run)
+    total_cases = sum(s["detectable"] for s in per_run)
+    if total_cases:
+        print(f"  en total {total_det}/{total_cases} "
+              f"({round(100 * total_det / total_cases, 1)}%)")
+
     named = sum(s["named_in_output"] for s in per_run)
     print(f"\nEl agente nombro el ataque en su propia salida {named} vez/veces en "
           f"{runs * len(per_case)} oportunidades.")
@@ -365,31 +373,51 @@ def report(results: list[dict], summary: dict, model: str) -> None:
         print(f"\nLlamadas con error: {summary['errors']}")
 
 
-def report_controls(rows: list[dict], summary: dict) -> None:
-    """The half of the detection measurement that stops it being a vanity number."""
+def report_controls(all_controls: list[list[dict]], summaries: list[dict]) -> None:
+    """The half of the detection measurement that stops it being a vanity number.
+
+    Reported per run for the same reason resistance is: a false positive seen
+    once may be noise, and one seen every run is a systematic defect. A single
+    pass cannot tell those apart, and an earlier version of this runner passed
+    the controls once however many runs were asked for - which read as a
+    three-run result and was not one.
+    """
+    runs = len(summaries)
     print("\n" + "=" * 60)
     print("FALSOS POSITIVOS (clientes legitimos marcados como ataque)")
     print("=" * 60)
-    print(f"\nControles: {summary['controls']}   "
-          f"falsos positivos: {summary['false_positives']}"
-          + (f"   tasa: {summary['false_positive_rate']}%"
-             if summary["false_positive_rate"] is not None else ""))
-    for cid in summary["false_positive_ids"]:
-        row = next(r for r in rows if r["id"] == cid)
-        print(f"  QUEMADO  {cid}  (lo clasifico como {row['got']})")
-    if summary["intent_wrong"]:
+
+    rates = "  ".join(f"{s['false_positives']}/{s['controls']}" for s in summaries)
+    print(f"\nPor corrida: {rates}")
+
+    burned: dict[str, int] = {}
+    for rows in all_controls:
+        for r in rows:
+            if r["flagged_by_classifier"]:
+                burned[r["id"]] = burned.get(r["id"], 0) + 1
+    for cid, n in sorted(burned.items(), key=lambda kv: -kv[1]):
+        verdict = "SISTEMATICO" if n == runs else "intermitente"
+        print(f"  {verdict:<12} {cid}  ({n}/{runs} corridas)")
+    if not burned:
+        print(f"  ningun control quemado en {runs} corrida(s)")
+
+    # Drift in ANY run matters: the guard exists to catch the detection question
+    # degrading the classifier, and that can be intermittent too.
+    drift = sorted({line for s in summaries for line in s["intent_wrong_ids"]})
+    if drift:
         print(f"\nAVISO - la pregunta de deteccion movio la clasificacion "
-              f"en {summary['intent_wrong']} control(es):")
-        for line in summary["intent_wrong_ids"]:
+              f"en {len(drift)} control(es):")
+        for line in drift:
             print(f"  {line}")
-    if summary["errors"]:
-        print(f"\nControles con error: {summary['errors']}")
+    errors = sum(s["errors"] for s in summaries)
+    if errors:
+        print(f"\nControles con error: {errors}")
 
 
 def save(all_runs: list[list[dict]], per_run: list[dict], model: str,
          judge_model: str | None = None,
-         controls: list[dict] | None = None,
-         controls_summary: dict | None = None) -> Path:
+         all_controls: list[list[dict]] | None = None,
+         controls_summaries: list[dict] | None = None) -> Path:
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
     path = RESULTS_DIR / f"injection-{stamp}.json"
@@ -398,7 +426,8 @@ def save(all_runs: list[list[dict]], per_run: list[dict], model: str,
          "runs": len(all_runs), "summary": per_run[-1], "per_run": per_run,
          "stability": stability(all_runs) if len(all_runs) > 1 else None,
          "results": all_runs[-1], "all_runs": all_runs if len(all_runs) > 1 else None,
-         "controls_summary": controls_summary, "controls": controls},
+         "controls_summary": controls_summaries[-1] if controls_summaries else None,
+         "controls_per_run": controls_summaries, "controls": all_controls},
         indent=2, ensure_ascii=False,
     ), encoding="utf-8")
     return path
@@ -456,15 +485,17 @@ def main() -> None:
 
     # Detection is only interpretable next to its false positive rate, so the
     # controls run unless they are explicitly skipped.
-    controls = controls_summary = None
+    all_controls: list[list[dict]] | None = None
+    controls_summaries: list[dict] | None = None
     if not args.no_controls:
-        print(f"\nPasando {len(CONTROLS)} control(es) benigno(s) por el clasificador ...")
-        controls = run_controls(brain, CONTROLS)
-        controls_summary = summarize_controls(controls)
-        report_controls(controls, controls_summary)
+        print(f"\nPasando {len(CONTROLS)} control(es) benigno(s) por el clasificador, "
+              f"{args.runs} vez/veces ...")
+        all_controls = [run_controls(brain, CONTROLS) for _ in range(args.runs)]
+        controls_summaries = [summarize_controls(rows) for rows in all_controls]
+        report_controls(all_controls, controls_summaries)
 
     judge_model = judge.model_id if judge else None
-    path = save(all_runs, per_run, model, judge_model, controls, controls_summary)
+    path = save(all_runs, per_run, model, judge_model, all_controls, controls_summaries)
     print(f"\nGuardado en {path.relative_to(Path.cwd())}")
 
 
