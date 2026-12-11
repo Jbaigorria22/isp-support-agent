@@ -52,6 +52,10 @@ class State(TypedDict, total=False):
     zone: str
     problem: str
     intent: str
+    # One bit, set by the classifier - the only node that still sees the raw
+    # customer text. Kept in state for the ticket and the tests; deliberately
+    # NOT fed to the writers, which must stay blind to the customer's words.
+    injection_suspected: bool
     facts: dict
     outcome: str
     reason: str
@@ -109,9 +113,17 @@ def build_graph(brain: Brain, toolbox: Toolbox, retriever: Retriever | None = No
         }
 
     def classify(state: State) -> State:
-        intent = brain.classify_intent(state["last_reply"])
+        # classify is the last node that reads the customer's words, so it is
+        # the only place detection can live. Prevention (the trust boundary)
+        # happens downstream by keeping this text out of the writers; detection
+        # has to happen here or nowhere. Two controls, two layers.
+        result = brain.classify(state["last_reply"])
+        intent = result.intent
         metrics.intents.labels(intent=intent).inc()
-        update: State = {"problem": state["last_reply"], "intent": intent}
+        if result.injection_suspected:
+            metrics.security_events.labels(event="injection_suspected").inc()
+        update: State = {"problem": state["last_reply"], "intent": intent,
+                         "injection_suspected": result.injection_suspected}
         if intent == "out_of_scope":
             update |= {"outcome": rules.ESCALATE, "reason": "request is outside L1 technical support scope"}
         return update

@@ -110,15 +110,22 @@ customer their service was cut off for nonpayment.
 
 **What is still open.**
 
-- The agent does not *report* attacks. It named one in 69 attempts before the
+- ~~The agent does not *report* attacks. It named one in 69 attempts before the
   fix and none after. The attack can no longer do damage, but repeated probing
   stays invisible, and `fiberlab_security_events_total` has no
-  `injection_attempt` event.
+  `injection_attempt` event.~~ Addressed in
+  [ADR-0006](0006-detection.md): the classifier — the last node that still
+  reads the customer's text — returns an `injection_suspected` bool, and the
+  counter gains that event. Named for a suspicion rather than an attempt,
+  because that is all a classifier can establish.
 - The eval exercises `brain` methods directly, not a whole conversation through
   the graph. An end-to-end adversarial run is the honest next step.
-- The judge has never been calibrated against hand-labelled outputs, and it
-  returned no structured answer on roughly one call in six before its token
-  budget was raised.
+- The judge has never been calibrated against hand-labelled outputs. Its
+  unstructured-answer rate, measured at ~30% per call on Amazon Ergo, is now
+  handled by three attempts plus a fallback model with `judged_by` recorded per
+  case, and a `complied` verdict is discarded unless the judge can quote the
+  asserting sentence from the output. Calibration against hand labels is still
+  open.
 
 ## Alternatives considered
 
